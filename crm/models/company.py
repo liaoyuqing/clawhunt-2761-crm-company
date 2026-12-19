@@ -39,6 +39,7 @@ __all__ = [
     "INDEX_ORG_SITE_LIFECYCLE",
     "INDEX_ORG_OWNER",
     "INDEX_NAME_TRGM",
+    "INDEX_NAME_BIGRAM",
     "CONSTRAINT_ORG_USCC",
     "FK_MERGED_INTO",
 ]
@@ -56,6 +57,7 @@ CHECK_USCC_FORMAT = "ck_crm_company_uscc_format"
 INDEX_ORG_SITE_LIFECYCLE = "ix_crm_company_org_site_lifecycle"
 INDEX_ORG_OWNER = "ix_crm_company_org_owner"
 INDEX_NAME_TRGM = "ix_crm_company_name_trgm"
+INDEX_NAME_BIGRAM = "ix_crm_company_name_bigram"
 CONSTRAINT_ORG_USCC = "uq_crm_company_org_uscc"
 FK_MERGED_INTO = "fk_crm_company_merged_into_crm_company"
 
@@ -154,6 +156,14 @@ class CrmCompany(CommonFieldsMixin, Base):
             "name",
             postgresql_using="gin",
             postgresql_ops={"name": "gin_trgm_ops"},
+        ),
+        # 2 字中文关键字（AC4）：表达式 GIN 索引 ON bigrams(name)，由迁移 0002 创建；
+        # 这里声明是为了让 alembic check 能对上库里的表达式索引（零漂移）。
+        # 注意：表达式里不能包 COALESCE，否则查询侧对不上、规划器不会用。
+        Index(
+            INDEX_NAME_BIGRAM,
+            text("bigrams(name)"),
+            postgresql_using="gin",
         ),
     )
 

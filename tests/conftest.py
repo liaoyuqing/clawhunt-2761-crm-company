@@ -19,6 +19,8 @@ import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Connection, Engine
 
+from crm.search import search_path_for, trgm_schema
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -36,29 +38,6 @@ DSN = _dsn()
 # 真正让用例在无 DSN 时 skip 的是各测试模块文件头的 pytestmark（见 tests/test_crm_company_*.py）。
 # 这里保留一份仅作说明，避免后来者误以为写在这里就够了。
 pytestmark = pytest.mark.skipif(DSN is None, reason="未设置 CRM_TEST_DSN / CRM_DB_DSN，跳过真实 PG 用例")
-
-
-def trgm_schema(connection) -> str | None:
-    """pg_trgm 实际所在的 schema。扩展是库级共享资产，可能被别的工单装进了非 public schema。"""
-
-    row = connection.execute(
-        text(
-            "SELECT n.nspname FROM pg_extension e "
-            "JOIN pg_namespace n ON n.oid = e.extnamespace "
-            "WHERE e.extname = 'pg_trgm'"
-        )
-    ).first()
-    return row[0] if row else None
-
-
-def search_path_for(connection, schema: str) -> str:
-    """目标 schema → public → pg_trgm 所在 schema，保证 gin_trgm_ops 能解析。"""
-
-    parts = [f'"{schema}"', "public"]
-    ext = trgm_schema(connection)
-    if ext and ext not in (schema, "public"):
-        parts.append(f'"{ext}"')
-    return ", ".join(parts)
 
 
 def run_alembic(*args: str, schema: str, dsn: str | None = None) -> subprocess.CompletedProcess[str]:

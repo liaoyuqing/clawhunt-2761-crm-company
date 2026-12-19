@@ -22,6 +22,7 @@ from sqlalchemy import create_engine, text
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from crm.models import Base  # noqa: E402
+from crm.search import build_search_path, trgm_schema  # noqa: E402
 
 config = context.config
 
@@ -56,31 +57,6 @@ def include_object(obj, name, type_, reflected, compare_to):
 def _schema() -> str | None:
     schema = os.environ.get("CRM_DB_SCHEMA", "").strip()
     return schema or None
-
-
-def trgm_schema(connection) -> str | None:
-    """pg_trgm 实际所在的 schema；未安装时返回 None（由迁移负责 CREATE EXTENSION）。"""
-
-    row = connection.execute(
-        text(
-            "SELECT n.nspname FROM pg_extension e "
-            "JOIN pg_namespace n ON n.oid = e.extnamespace "
-            "WHERE e.extname = 'pg_trgm'"
-        )
-    ).first()
-    return row[0] if row else None
-
-
-def build_search_path(schema: str | None, ext_schema: str | None) -> str:
-    """按「目标 schema → public → 扩展 schema」拼 search_path（去重、保留原始大小写）。"""
-
-    parts: list[str] = []
-    if schema:
-        parts.append(f'"{schema}"')
-    parts.append("public")
-    if ext_schema and ext_schema not in (schema, "public"):
-        parts.append(f'"{ext_schema}"')
-    return ", ".join(parts)
 
 
 def run_migrations_offline() -> None:

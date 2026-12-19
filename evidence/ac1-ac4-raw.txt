@@ -6,18 +6,25 @@ $ alembic upgrade head
 INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
 INFO  [alembic.runtime.migration] Will assume transactional DDL.
 INFO  [alembic.runtime.migration] Running upgrade  -> 0001_crm_company, crm_company: 会员企业主档（CRM 其余 7 个对象的外键根）。
+INFO  [alembic.runtime.migration] Running upgrade 0001_crm_company -> 0002_crm_company_bigram, crm_company: 2 字中文关键字 ILIKE 走索引的 bigram 方案（AC4 返修）。
 [EXIT 0]
 
 $ alembic downgrade -1
 INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
 INFO  [alembic.runtime.migration] Will assume transactional DDL.
-INFO  [alembic.runtime.migration] Running downgrade 0001_crm_company -> , crm_company: 会员企业主档（CRM 其余 7 个对象的外键根）。
+INFO  [alembic.runtime.migration] Running downgrade 0002_crm_company_bigram -> 0001_crm_company, crm_company: 2 字中文关键字 ILIKE 走索引的 bigram 方案（AC4 返修）。
 [EXIT 0]
 
 $ alembic upgrade head
 INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
 INFO  [alembic.runtime.migration] Will assume transactional DDL.
-INFO  [alembic.runtime.migration] Running upgrade  -> 0001_crm_company, crm_company: 会员企业主档（CRM 其余 7 个对象的外键根）。
+INFO  [alembic.runtime.migration] Running upgrade 0001_crm_company -> 0002_crm_company_bigram, crm_company: 2 字中文关键字 ILIKE 走索引的 bigram 方案（AC4 返修）。
+[EXIT 0]
+
+$ alembic current
+0002_crm_company_bigram (head)
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
 [EXIT 0]
 
 $ alembic check
@@ -30,11 +37,11 @@ INFO  [alembic.runtime.migration] Will assume transactional DDL.
 ==============================================================================
 AC2  partial unique (org_id, uscc) WHERE deleted_at IS NULL AND uscc IS NOT NULL
 ==============================================================================
-1) INSERT 甲公司 uscc=91110101MA000ABCD1 -> OK id=60239440-3d78-4f85-97a9-5c20f8d67055
+1) INSERT 甲公司 uscc=91110101MA000ABCD1 -> OK id=31255b05-2b2a-4b4f-8764-91b41f13f777
 2) INSERT 乙公司 同 org 同 uscc（未删） ->
    REJECTED sqlstate=23505 constraint=uq_crm_company_org_uscc
 3) 软删 甲公司（UPDATE deleted_at = now()） -> 1 row
-4) 软删后重插同 uscc -> OK id=ccf378eb-909c-47ac-9906-90ca7b88421d
+4) 软删后重插同 uscc -> OK id=0e34f320-3a65-4750-9345-be1384ad8a9c
 5) 行数 = 2（1 条已软删 + 1 条在用）
 
 ==============================================================================
@@ -45,7 +52,7 @@ health_score=-1 -> REJECTED sqlstate=23514 constraint=ck_crm_company_health_scor
 lifecycle_status='renewing' -> REJECTED sqlstate=23514 constraint=ck_crm_company_lifecycle_status
 lifecycle_status='PROSPECT' -> REJECTED sqlstate=23514 constraint=ck_crm_company_lifecycle_status
 lifecycle_status='unknown' -> REJECTED sqlstate=23514 constraint=ck_crm_company_lifecycle_status
-health_score=100 + lifecycle_status=at_risk -> OK id=0ca70e9f-84ae-4d26-993b-e2192863432e
+health_score=100 + lifecycle_status=at_risk -> OK id=e49c26f7-d5f5-4baa-b115-c715e6cb5ac6
 
 ==============================================================================
 AC2/AC3  constraint definitions
@@ -65,13 +72,15 @@ AC4  seed 5000 rows of fictional names -> VACUUM (ANALYZE)
 ==============================================================================
 环境
 ==============================================================================
-version : PostgreSQL 16.16 on x86_64-pc-linux-gnu, compiled by gcc (GCC) 12.3.0 20230508 (Anolis OS 12.3.0-15), 64-bit
-locale  : zh_CN.UTF-8 / zh_CN.UTF-8
-rows    : 5000
-pages   : heap=87 gin=187
+version   : PostgreSQL 16.16 on x86_64-pc-linux-gnu, compiled by gcc (GCC) 12.3.0 20230508 (Anolis OS 12.3.0-15), 64-bit
+locale    : zh_CN.UTF-8 / zh_CN.UTF-8
+search_path: crm2761_evidence, public, pg_catalog
+enable_seqscan: on（未使用任何强制开关）
+rows      : 5000
+pages     : heap=87 trgm_gin=187 bigram_gin=149
 
 ==============================================================================
-AC4-a  show_trgm 提取的三元组（2 字 vs 3 字）
+AC4-a  为什么 pg_trgm 不行：show_trgm 对 2 字中文抽不出可区分三元组
 ==============================================================================
 show_trgm(示例) -> 3 trigrams: ['0xd2754b', '0xe27294', '0xeb8294']
 show_trgm(示例科) -> 4 trigrams: ['0xe27294', '0xeb8294', '0x068554', '0x2f1322']
@@ -79,67 +88,81 @@ show_trgm(示例科技) -> 5 trigrams: ['0xe27294', '0xeb8294', '0x2f1322', '0x6
 show_trgm(城市实业1) -> 6 trigrams: ['0xaa1a7e', '0xb02a30', '0xc86d62', '0x129ae7', '0x6d8dd9', '0x79a74c']
 
 ==============================================================================
-AC4-b  EXPLAIN (ANALYZE, BUFFERS)  name ILIKE 3-char pattern  —— 命中 GIN
+AC4-b  bigram 函数取值（lower 归一化；% 与 _ 当分隔符；无字面片段返回空数组）
 ==============================================================================
-Bitmap Heap Scan on crm_company  (cost=12.81..16.82 rows=1 width=16) (actual time=0.021..0.023 rows=2 loops=1)
-  Recheck Cond: ((name)::text ~~* '%示例科%'::text)
-  Heap Blocks: exact=1
-  Buffers: shared hit=4
-  ->  Bitmap Index Scan on ix_crm_company_name_trgm  (cost=0.00..12.81 rows=1 width=0) (actual time=0.015..0.015 rows=2 loops=1)
-        Index Cond: ((name)::text ~~* '%示例科%'::text)
-        Buffers: shared hit=3
-Planning:
-  Buffers: shared hit=11
-Planning Time: 0.179 ms
-Execution Time: 0.046 ms
+bigrams(示例科技) = ['科技', '例科', '示例']
+bigrams(AbC) = ['ab', 'bc']
+bigrams(示) = []
+bigrams_literal('%示例%') = ['示例']
+bigrams_literal('示例%') = ['示例']
+bigrams_literal('%示例_技%') = ['示例']
+bigrams_literal('%示_%') = []
+bigrams_literal('%有限公司%') = ['公司', '限公', '有限']
 
 ==============================================================================
-AC4-c  EXPLAIN (ANALYZE, BUFFERS)  name ILIKE 2-char pattern  —— pg_trgm 抽不出可索引 trigram
+AC4-c  EXPLAIN (ANALYZE, BUFFERS)  name ILIKE '%示例%'（订单原文，2 字）—— bigram GIN 索引
 ==============================================================================
-Seq Scan on crm_company  (cost=0.00..149.50 rows=1 width=16) (actual time=2.391..2.393 rows=3 loops=1)
-  Filter: ((name)::text ~~* '%示例%'::text)
+Bitmap Heap Scan on crm_company  (cost=8.67..70.10 rows=1 width=16) (actual time=0.025..0.027 rows=3 loops=1)
+  Recheck Cond: (bigrams((name)::text) @> '{示例}'::text[])
+  Filter: ((name)::text OPERATOR(pg_catalog.~~*) '%示例%'::text)
+  Heap Blocks: exact=1
+  Buffers: shared hit=4
+  ->  Bitmap Index Scan on ix_crm_company_name_bigram  (cost=0.00..8.67 rows=25 width=0) (actual time=0.019..0.019 rows=3 loops=1)
+        Index Cond: (bigrams((name)::text) @> '{示例}'::text[])
+        Buffers: shared hit=3
+Planning:
+  Buffers: shared hit=61
+Planning Time: 0.828 ms
+Execution Time: 0.040 ms
+rows matched: 3
+
+==============================================================================
+AC4-d  EXPLAIN (ANALYZE, BUFFERS)  name ILIKE '%示例科%'（3 字）—— pg_trgm GIN 索引
+==============================================================================
+Bitmap Heap Scan on crm_company  (cost=12.81..17.08 rows=1 width=16) (actual time=0.124..0.153 rows=2 loops=1)
+  Recheck Cond: ((name)::text OPERATOR(pg_catalog.~~*) '%示例科%'::text)
+  Filter: (bigrams((name)::text) @> '{例科,示例}'::text[])
+  Heap Blocks: exact=1
+  Buffers: shared hit=4
+  ->  Bitmap Index Scan on ix_crm_company_name_trgm  (cost=0.00..12.81 rows=1 width=0) (actual time=0.006..0.006 rows=2 loops=1)
+        Index Cond: ((name)::text OPERATOR(pg_catalog.~~*) '%示例科%'::text)
+        Buffers: shared hit=3
+Planning:
+  Buffers: shared hit=3
+Planning Time: 0.613 ms
+Execution Time: 0.167 ms
+
+==============================================================================
+AC4-e  语义等价：自定义 ~~* 与 pg_catalog 原生 ILIKE 计数一致
+==============================================================================
+  '%示例%' : pg_catalog ILIKE=3  shim=3  OK
+  '%示例科%' : pg_catalog ILIKE=2  shim=2  OK
+  '示例%' : pg_catalog ILIKE=3  shim=3  OK
+  '%示例_技%' : pg_catalog ILIKE=2  shim=2  OK
+  '%示_%' : pg_catalog ILIKE=3  shim=3  OK
+  '%有限公司%' : pg_catalog ILIKE=5000  shim=5000  OK
+  '%不存在%' : pg_catalog ILIKE=0  shim=0  OK
+  '%Example Mixed%' : pg_catalog ILIKE=0  shim=0  OK
+
+==============================================================================
+AC4-f  对照：name LIKE '%示例%'（LIKE，不是 ILIKE）不走 bigram 索引
+==============================================================================
+Seq Scan on crm_company  (cost=0.00..149.50 rows=1 width=16) (actual time=0.559..0.560 rows=3 loops=1)
+  Filter: ((name)::text ~~ '%示例%'::text)
   Rows Removed by Filter: 4997
   Buffers: shared hit=87
 Planning:
-  Buffers: shared hit=2
-Planning Time: 0.101 ms
-Execution Time: 2.401 ms
-
-==============================================================================
-AC4-d  EXPLAIN (ANALYZE, BUFFERS)  name LIKE anchored 2-char prefix  —— 可命中
-==============================================================================
-Bitmap Heap Scan on crm_company  (cost=21.49..25.51 rows=1 width=16) (actual time=0.014..0.015 rows=3 loops=1)
-  Recheck Cond: ((name)::text ~~ '示例%'::text)
-  Heap Blocks: exact=1
-  Buffers: shared hit=6
-  ->  Bitmap Index Scan on ix_crm_company_name_trgm  (cost=0.00..21.49 rows=1 width=0) (actual time=0.009..0.010 rows=3 loops=1)
-        Index Cond: ((name)::text ~~ '示例%'::text)
-        Buffers: shared hit=5
-Planning:
   Buffers: shared hit=5
-Planning Time: 0.071 ms
-Execution Time: 0.029 ms
-
-==============================================================================
-AC4-e  EXPLAIN (ANALYZE, BUFFERS)  name ILIKE 4-char pattern  —— 命中且过滤更窄
-==============================================================================
-Bitmap Heap Scan on crm_company  (cost=21.49..25.51 rows=1 width=16) (actual time=0.012..0.013 rows=2 loops=1)
-  Recheck Cond: ((name)::text ~~* '%示例科技%'::text)
-  Heap Blocks: exact=1
-  Buffers: shared hit=6
-  ->  Bitmap Index Scan on ix_crm_company_name_trgm  (cost=0.00..21.49 rows=1 width=0) (actual time=0.007..0.008 rows=2 loops=1)
-        Index Cond: ((name)::text ~~* '%示例科技%'::text)
-        Buffers: shared hit=5
-Planning:
-  Buffers: shared hit=2
-Planning Time: 0.102 ms
-Execution Time: 0.025 ms
+Planning Time: 0.073 ms
+Execution Time: 0.568 ms
 
 ==============================================================================
 索引清单
 ==============================================================================
 alembic_version_pkc
     CREATE UNIQUE INDEX alembic_version_pkc ON crm2761_evidence.alembic_version USING btree (version_num)
+ix_crm_company_name_bigram
+    CREATE INDEX ix_crm_company_name_bigram ON crm2761_evidence.crm_company USING gin (bigrams((name)::text))
 ix_crm_company_name_trgm
     CREATE INDEX ix_crm_company_name_trgm ON crm2761_evidence.crm_company USING gin (name gin_trgm_ops)
 ix_crm_company_org_owner
@@ -150,6 +173,14 @@ pk_crm_company
     CREATE UNIQUE INDEX pk_crm_company ON crm2761_evidence.crm_company USING btree (id)
 uq_crm_company_org_uscc
     CREATE UNIQUE INDEX uq_crm_company_org_uscc ON crm2761_evidence.crm_company USING btree (org_id, uscc) WHERE ((deleted_at IS NULL) AND (uscc IS NOT NULL))
+
+==============================================================================
+0002 新增对象：运算符与函数
+==============================================================================
+operator ~~* ~~*(text,text)
+function bigrams(t text) volatility=i strict=True
+function bigrams_literal(p text) volatility=i strict=False
+function short_ilike(a text, p text) volatility=i strict=False
 
 ==============================================================================
 清理

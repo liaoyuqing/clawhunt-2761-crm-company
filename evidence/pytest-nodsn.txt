@@ -1,30 +1,31 @@
-ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss             [100%]
+sssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss            [100%]
 =========================== short test summary info ===========================
-SKIPPED [5] tests\test_crm_company_constraints.py:143: 未设置 CRM_TEST_DSN / CRM_DB_DSN，跳过真实 PG 用例
-SKIPPED [6] tests\test_crm_company_constraints.py:133: 未设置 CRM_TEST_DSN / CRM_DB_DSN，跳过真实 PG 用例
-SKIPPED [6] tests\test_crm_company_constraints.py:199: 未设置 CRM_TEST_DSN / CRM_DB_DSN，跳过真实 PG 用例
-SKIPPED [4] tests\test_crm_company_constraints.py:180: 未设置 CRM_TEST_DSN / CRM_DB_DSN，跳过真实 PG 用例
+SKIPPED [1] tests\test_crm_company_migration.py:205: 未设置 CRM_TEST_DSN / CRM_DB_DSN，跳过真实 PG 用例
+SKIPPED [1] tests\test_crm_company_migration.py:51: 未设置 CRM_TEST_DSN / CRM_DB_DSN，跳过真实 PG 用例
+SKIPPED [1] tests\test_crm_company_migration.py:300: 未设置 CRM_TEST_DSN / CRM_DB_DSN，跳过真实 PG 用例
+SKIPPED [1] tests\test_crm_company_migration.py:173: 未设置 CRM_TEST_DSN / CRM_DB_DSN，跳过真实 PG 用例
+SKIPPED [1] tests\test_crm_company_migration.py:242: 未设置 CRM_TEST_DSN / CRM_DB_DSN，跳过真实 PG 用例
+SKIPPED [1] tests\test_crm_company_migration.py:408: 未设置 CRM_TEST_DSN / CRM_DB_DSN，跳过真实 PG 用例
+SKIPPED [1] tests\test_crm_company_migration.py:328: 未设置 CRM_TEST_DSN / CRM_DB_DSN，跳过真实 PG 用例
+SKIPPED [1] tests\test_crm_company_migration.py:423: 未设置 CRM_TEST_DSN / CRM_DB_DSN，跳过真实 PG 用例
+SKIPPED [1] tests\test_crm_company_migration.py:137: 未设置 CRM_TEST_DSN / CRM_DB_DSN，跳过真实 PG 用例
+SKIPPED [1] tests\test_crm_company_migration.py:349: 未设置 CRM_TEST_DSN / CRM_DB_DSN，跳过真实 PG 用例
+SKIPPED [1] tests\test_crm_company_migration.py:228: 未设置 CRM_TEST_DSN / CRM_DB_DSN，跳过真实 PG 用例
+SKIPPED [1] tests\test_crm_company_migration.py:188: 未设置 CRM_TEST_DSN / CRM_DB_DSN，跳过真实 PG 用例
 SKIPPED [1] tests\test_crm_company_constraints.py:92: 未设置 CRM_TEST_DSN / CRM_DB_DSN，跳过真实 PG 用例
-SKIPPED [1] tests\test_crm_company_constraints.py:102: 未设置 CRM_TEST_DSN / CRM_DB_DSN，跳过真实 PG 用例
-SKIPPED [1] tests\test_crm_company_constraints.py:47: 未设置 CRM_TEST_DSN / CRM_DB_DSN，跳过真实 PG 用例
-SKIPPED [6] tests\test_crm_company_constraints.py:192: 未设置 CRM_TEST_DSN / CRM_DB_DSN，跳过真实 PG 用例
-SKIPPED [1] tests\test_crm_company_constraints.py:164: 未设置 CRM_TEST_DSN / CRM_DB_DSN，跳过真实 PG 用例
 SKIPPED [4] tests\test_crm_company_constraints.py:121: 未设置 CRM_TEST_DSN / CRM_DB_DSN，跳过真实 PG 用例
-SKIPPED [1] tests\test_crm_company_constraints.py:247: 未设置 CRM_TEST_DSN / CRM_DB_DSN，跳过真实 PG 用例
-SKIPPED [1] tests\test_crm_company_constraints.py:221: 未设置 CRM_TEST_DSN / CRM_DB_DSN，跳过真实 PG 用例
 SKIPPED [5] tests\test_crm_company_constraints.py:155: 未设置 CRM_TEST_DSN / CRM_DB_DSN，跳过真实 PG 用例
+SKIPPED [6] tests\test_crm_company_constraints.py:192: 未设置 CRM_TEST_DSN / CRM_DB_DSN，跳过真实 PG 用例
+SKIPPED [6] tests\test_crm_company_constraints.py:199: 未设置 CRM_TEST_DSN / CRM_DB_DSN，跳过真实 PG 用例
+SKIPPED [1] tests\test_crm_company_constraints.py:102: 未设置 CRM_TEST_DSN / CRM_DB_DSN，跳过真实 PG 用例
+SKIPPED [6] tests\test_crm_company_constraints.py:133: 未设置 CRM_TEST_DSN / CRM_DB_DSN，跳过真实 PG 用例
+SKIPPED [4] tests\test_crm_company_constraints.py:180: 未设置 CRM_TEST_DSN / CRM_DB_DSN，跳过真实 PG 用例
 SKIPPED [5] tests\test_crm_company_constraints.py:211: 未设置 CRM_TEST_DSN / CRM_DB_DSN，跳过真实 PG 用例
-SKIPPED [1] tests\test_crm_company_constraints.py:83: 未设置 CRM_TEST_DSN / CRM_DB_DSN，跳过真实 PG 用例
+SKIPPED [5] tests\test_crm_company_constraints.py:143: 未设置 CRM_TEST_DSN / CRM_DB_DSN，跳过真实 PG 用例
+SKIPPED [1] tests\test_crm_company_constraints.py:221: 未设置 CRM_TEST_DSN / CRM_DB_DSN，跳过真实 PG 用例
+SKIPPED [1] tests\test_crm_company_constraints.py:247: 未设置 CRM_TEST_DSN / CRM_DB_DSN，跳过真实 PG 用例
 SKIPPED [1] tests\test_crm_company_constraints.py:61: 未设置 CRM_TEST_DSN / CRM_DB_DSN，跳过真实 PG 用例
-SKIPPED [1] tests\test_crm_company_migration.py:92: 未设置 CRM_TEST_DSN / CRM_DB_DSN，跳过真实 PG 用例
-SKIPPED [1] tests\test_crm_company_migration.py:310: 未设置 CRM_TEST_DSN / CRM_DB_DSN，跳过真实 PG 用例
-SKIPPED [1] tests\test_crm_company_migration.py:255: 未设置 CRM_TEST_DSN / CRM_DB_DSN，跳过真实 PG 用例
-SKIPPED [1] tests\test_crm_company_migration.py:118: 未设置 CRM_TEST_DSN / CRM_DB_DSN，跳过真实 PG 用例
-SKIPPED [1] tests\test_crm_company_migration.py:169: 未设置 CRM_TEST_DSN / CRM_DB_DSN，跳过真实 PG 用例
-SKIPPED [1] tests\test_crm_company_migration.py:146: 未设置 CRM_TEST_DSN / CRM_DB_DSN，跳过真实 PG 用例
-SKIPPED [1] tests\test_crm_company_migration.py:38: 未设置 CRM_TEST_DSN / CRM_DB_DSN，跳过真实 PG 用例
-SKIPPED [1] tests\test_crm_company_migration.py:183: 未设置 CRM_TEST_DSN / CRM_DB_DSN，跳过真实 PG 用例
-SKIPPED [1] tests\test_crm_company_migration.py:129: 未设置 CRM_TEST_DSN / CRM_DB_DSN，跳过真实 PG 用例
-SKIPPED [1] tests\test_crm_company_migration.py:237: 未设置 CRM_TEST_DSN / CRM_DB_DSN，跳过真实 PG 用例
-SKIPPED [1] tests\test_crm_company_migration.py:275: 未设置 CRM_TEST_DSN / CRM_DB_DSN，跳过真实 PG 用例
-60 skipped in 0.15s
+SKIPPED [1] tests\test_crm_company_constraints.py:47: 未设置 CRM_TEST_DSN / CRM_DB_DSN，跳过真实 PG 用例
+SKIPPED [1] tests\test_crm_company_constraints.py:83: 未设置 CRM_TEST_DSN / CRM_DB_DSN，跳过真实 PG 用例
+SKIPPED [1] tests\test_crm_company_constraints.py:164: 未设置 CRM_TEST_DSN / CRM_DB_DSN，跳过真实 PG 用例
+61 skipped in 0.08s

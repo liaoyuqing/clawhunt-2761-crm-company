@@ -3,8 +3,8 @@
 CRM 其余 7 个对象都以 `crm_company(id)` 为外键根，本仓库交付这张根表的**模型、枚举、迁移、约束与测试**。
 
 - ORM：SQLAlchemy 2.x `Mapped` / `mapped_column` 声明式写法
-- 迁移：Alembic 单条 revision（`0001_crm_company`），autogenerate 生成后逐项人工审阅
-- 数据库：PostgreSQL 16 + `pg_trgm`（`name` 的 GIN 三元组索引）
+- 迁移：两条 revision —— `0001_crm_company`（表/约束/索引）+ `0002_crm_company_bigram`（AC4 返修：2 字中文关键字 ILIKE 走索引）
+- 数据库：PostgreSQL 16 + `pg_trgm`（3 字及以上用 GIN 三元组索引）+ bigram GIN 表达式索引（2 字中文关键字）
 - 枚举：`varchar + 具名 CHECK`，不用 PG 原生 ENUM（加值只改 CHECK，可回滚）
 
 ## 目录
@@ -12,11 +12,13 @@ CRM 其余 7 个对象都以 `crm_company(id)` 为外键根，本仓库交付这
 ```
 crm/
   enums.py               LifecycleStatus / StaffSize + 中文标签 + CHECK 取值渲染
+  search.py              会话 search_path 接入点（configure_engine / set_search_path）
   models/base.py         Base（命名约定）+ CommonFieldsMixin（7 个公共字段）
-  models/company.py      CrmCompany 模型、约束名/索引名常量、5 个 CHECK + 4 个索引
+  models/company.py      CrmCompany 模型、约束名/索引名常量、5 个 CHECK + 5 个索引
 alembic/
-  env.py                 只从环境变量读 DSN 与 schema；排除 alembic_version 的 include_object
+  env.py                 只从环境变量读 DSN 与 schema；排除 alembic_version；search_path 拼装
   versions/0001_crm_company.py
+  versions/0002_crm_company_bigram.py   bigram 函数 / ~~* 运算符 / 表达式索引
 tests/
   conftest.py            pytest fixture：临时 schema + alembic 子进程 + conn
   _helpers.py            虚构测试数据与 SQLSTATE/约束名断言工具
@@ -36,13 +38,16 @@ scripts/collect_evidence.py         在真实库上重跑 AC1–AC4 并打印原
 | psycopg | 3.2.3（驱动 `postgresql+psycopg://`） |
 | pytest | 8.3.4 |
 
-数据库必须用 UTF-8 编码、`LC_CTYPE` 为 `C.UTF-8` 或 `zh_CN.UTF-8`，否则 `show_trgm()` 抽不出
-中文三元组、GIN 索引形同虚设（见「pg_trgm 与中文：已核实的边界」）。本次实测库为
-`ENCODING UTF8 / zh_CN.UTF-8`。
-
 ```bash
 pip install -r requirements.txt
 ```
+
+**locale 注意**：`pg_trgm` 对中文抽三元组依赖库的 `LC_CTYPE`。本次实测 `zh_CN.UTF-8` 与 `C.UTF-8`
+两库都能抽出中文三元组（两库各 61 passed）；但纯 `C` locale（`LC_CTYPE=C`）下 `show_trgm('示例科')`
+返回空数组，三元组索引「建得出却索引不到词」，3 字模糊查询会静默退回 Seq Scan。
+用例不写死 locale 名，而是在运行时探测 `show_trgm('示例科')`：为空则 3 字用例与 locale 用例 skip 并说明原因，
+2 字 bigram 路径不受 locale 影响、仍正常跑。生产建库建议显式用 `ENCODING UTF8` +
+`LC_CTYPE='zh_CN.UTF-8'`（或 `C.UTF-8`），并在部署后跑一次 `pytest tests -q` 确认无 skip。
 
 ### 连接与迁移
 
@@ -53,14 +58,34 @@ DSN **只从环境变量读**，不写进任何文件；`CRM_DB_SCHEMA` 用于�
 export CRM_DB_DSN='postgresql+psycopg://...'      # Windows: $env:CRM_DB_DSN='...'
 export CRM_DB_SCHEMA='crm_company_dev'            # 建议非 public，按 schema 隔离
 
-python -m alembic upgrade head
-python -m alembic downgrade -1
+python -m alembic upgrade head                   # head = 0002_crm_company_bigram
+python -m alembic downgrade -1                   # 撤掉 0002 的 bigram 对象，回到 0001（表仍在）
 python -m alembic upgrade head
 python -m alembic check          # 期望：No new upgrade operations detected
 ```
 
-`alembic/env.py` 会先 `CREATE SCHEMA IF NOT EXISTS` 再 `SET search_path TO <schema>, public`，
-版本表也落在该 schema 里，因此同一实例上多份工单可以互不干扰。
+`alembic/env.py` 先 `CREATE SCHEMA IF NOT EXISTS` 再 `SET search_path`，版本表落在该 schema；
+search_path 由 `crm/search.py::build_search_path` 拼成
+`"<schema>", public, "<pg_trgm 所在 schema>", pg_catalog`（去重）。
+**`pg_catalog` 必须显式放在最后**：PostgreSQL 默认把它隐式排在 search_path 最前面，那样 0002 自定义的
+`~~*`（ILIKE）运算符不会被选中，2 字查询又会回到 Seq Scan。`alembic/env.py` 与测试 fixture 都已按此设置。
+
+### 应用侧接入（search_path）
+
+0002 的短关键字索引依赖会话 search_path 把业务 schema 放在 `pg_catalog` 之前。应用创建 Engine 时接上即可：
+
+```python
+from sqlalchemy import create_engine
+from crm.search import configure_engine
+
+engine = configure_engine(create_engine(dsn), schema="crm_company_dev")
+```
+
+`configure_engine` 挂在 SQLAlchemy 的 `connect` 事件上，每个新连接自动执行
+`SET search_path TO "crm_company_dev", public, "<pg_trgm schema>", pg_catalog` 并提交。
+已有连接可调用 `crm.search.set_search_path(connection, schema)`。
+**直接用 psql 或其他工具时**需要手动 `SET search_path` 同样的值，否则 `name ILIKE '%示例%'` 仍会走 Seq Scan
+（结果依然正确，只是没走索引）。
 
 ### 测试
 
@@ -70,18 +95,19 @@ python -m pytest tests -q
 ```
 
 每个用例在独立随机 schema（`crm_t<10位>`）里跑完整 `upgrade head`，退出时 `DROP SCHEMA ... CASCADE`，
-不会污染已有表。未提供 DSN 时整组 **60 条全部 skipped、退出码 0**（不是报错）：
+不会污染已有表。未提供 DSN 时整组 **61 条全部 skipped、退出码 0**（不是报错）：
 
 ```
 $ python -m pytest tests -q          # 未设 CRM_TEST_DSN / CRM_DB_DSN
-60 skipped in 0.15s
+61 skipped in 0.08s
 [EXIT 0]
 ```
 
 skip 由两个测试模块文件头的 `pytestmark` 保证——**conftest.py 里的 `pytestmark` 不会传播到测试模块**，
-只写在 conftest 里会让 fixture 直接抛 ERROR（实测 1 failed + 59 errors）。另外 `pg_trgm` 若被装在别的 schema，
-`alembic/env.py` 与 `tests/conftest.py` 都会先探测扩展的真实 schema 再拼 `search_path`，否则建 GIN 索引时报
-`operator class "gin_trgm_ops" does not exist`（实测在一个扩展装在 `crm2761_dev` 的脏库上仍 60 passed）。
+只写在 conftest 里会让 fixture 直接抛 ERROR。`pg_trgm` 若被装在别的 schema，
+`alembic/env.py`、`tests/conftest.py` 与 `crm/search.py` 都会先探测扩展的真实 schema 再拼 `search_path`，
+否则建 GIN 索引时报 `operator class "gin_trgm_ops" does not exist`（实测在 `pg_trgm` 装在
+`crm2761_dev` 的 `crm2761_test16` 库上仍 61 passed）。
 
 ## 字段表 `crm_company`
 
@@ -106,7 +132,8 @@ skip 由两个测试模块文件头的 `pytestmark` 保证——**conftest.py �
 | `owner_user_id` | uuid | NULL | — | 客户经理（IAM 用户 id，不建跨模块外键） |
 | `merged_into_id` | uuid | NULL | — | 被合并到的企业 id，自引用 FK `ON DELETE SET NULL` |
 
-公共字段的列定义集中在 `crm/models/base.py` 的 `CommonFieldsMixin`。
+公共字段的列定义集中在 `crm/models/base.py` 的 `CommonFieldsMixin`。0002 返修**没有**加列、
+没有改任何列定义与既有约束——只新增了 schema 级函数/运算符与一个表达式索引（见 AC4 一节）。
 
 ## 枚举表
 
@@ -146,12 +173,15 @@ skip 由两个测试模块文件头的 `pytestmark` 保证——**conftest.py �
 | `uq_crm_company_org_uscc` | UNIQUE (org_id, uscc) **WHERE deleted_at IS NULL AND uscc IS NOT NULL** | 同租户信用代码去重，且软删后可重录 |
 | `ix_crm_company_org_site_lifecycle` | btree (org_id, site_id, lifecycle_status) | 会员空间内按状态筛选 |
 | `ix_crm_company_org_owner` | btree (org_id, owner_user_id) | 客户经理名下企业 |
-| `ix_crm_company_name_trgm` | gin (name gin_trgm_ops) | 企业名模糊检索 |
+| `ix_crm_company_name_trgm` | gin (name gin_trgm_ops) | 3 字及以上企业名模糊检索（pg_trgm） |
+| `ix_crm_company_name_bigram` | gin (bigrams(name)) | 2 字中文关键字 ILIKE（AC4 返修） |
 
 部分唯一索引是「软删除不阻塞重新录入」的关键：唯一性只对 `deleted_at IS NULL AND uscc IS NOT NULL`
 的行生效，历史行随意堆积。
 
-## 迁移审阅（autogenerate 之后人工改了 6 处）
+## 迁移审阅
+
+### 0001_crm_company（autogenerate 之后人工改了 6 处）
 
 1. 补 `CREATE EXTENSION IF NOT EXISTS pg_trgm` —— autogenerate 生成不出扩展，缺了它 `gin_trgm_ops`
    直接报 opclass 不存在。
@@ -163,39 +193,54 @@ skip 由两个测试模块文件头的 `pytestmark` 保证——**conftest.py �
 5. 保留 `ck_crm_company_uscc_format`：18 位字符集约束，autogenerate 从模型带出，确认要。
 6. 部分唯一索引的 `postgresql_where` 显式写死，与模型逐字一致，`downgrade` 同步带 where 子句。
 
+### 0002_crm_company_bigram（AC4 返修，手工编写）
+
+`upgrade` 按序创建 5 个对象：`bigrams(text)` 函数 → `bigrams_literal(text)` 函数 → `short_ilike(text,text)` 函数
+→ 自定义 `~~*` 运算符 → 表达式索引 `ix_crm_company_name_bigram`。`downgrade` 按逆序只删这 5 个对象，
+**不删 pg_trgm 扩展、不动表、不改既有约束**。表达式索引同时在 `crm/models/company.py` 的 `__table_args__`
+里用 `Index(..., text("bigrams(name)"), postgresql_using="gin")` 声明，`alembic check` 零漂移（实测）。
+
 ## AC1–AC4 实测
 
-全部在本机真实 PostgreSQL 16.16 上跑，原始输出见 `evidence/`（下文引用即其原文）。
+全部在真实 PostgreSQL 16.16 上跑，原始输出见 `evidence/`（下文引用即其原文）。
 
 ### AC1 迁移往返 + 无漂移
 
 ```
 $ alembic upgrade head
 INFO  [alembic.runtime.migration] Running upgrade  -> 0001_crm_company, crm_company: 会员企业主档（CRM 其余 7 个对象的外键根）。
+INFO  [alembic.runtime.migration] Running upgrade 0001_crm_company -> 0002_crm_company_bigram, crm_company: 2 字中文关键字 ILIKE 走索引的 bigram 方案（AC4 返修）。
 [EXIT 0]
 $ alembic downgrade -1
-INFO  [alembic.runtime.migration] Running downgrade 0001_crm_company -> , crm_company: 会员企业主档（CRM 其余 7 个对象的外键根）。
+INFO  [alembic.runtime.migration] Running downgrade 0002_crm_company_bigram -> 0001_crm_company, crm_company: 2 字中文关键字 ILIKE 走索引的 bigram 方案（AC4 返修）。
 [EXIT 0]
 $ alembic upgrade head
-INFO  [alembic.runtime.migration] Running upgrade  -> 0001_crm_company, crm_company: 会员企业主档（CRM 其余 7 个对象的外键根）。
+INFO  [alembic.runtime.migration] Running upgrade 0001_crm_company -> 0002_crm_company_bigram, crm_company: 2 字中文关键字 ILIKE 走索引的 bigram 方案（AC4 返修）。
+[EXIT 0]
+$ alembic current
+0002_crm_company_bigram (head)
 [EXIT 0]
 $ alembic check
 No new upgrade operations detected.
 [EXIT 0]
 ```
 
-### AC2 部分唯一索引：撞 23505，软删后可重插
+`downgrade -1` 从 0002 回到 0001：表、约束、0001 的 4 个显式索引（uq + 3 个业务索引，另有主键）与 pg_trgm 都还在，只 0002 的
+bigram 索引/运算符/函数被撤销（跨两个 revision，所以 `downgrade -1` 不再删表；用例按这一事实断言）。
+用例 `test_upgrade_downgrade_roundtrip`、`test_downgrade_keeps_pg_trgm`、`test_alembic_check_detects_no_drift`。
+
+### AC2 部分唯一索引：撞 23505，软删后可重插（AC4 返修未改动）
 
 ```
-1) INSERT 甲公司 uscc=91110101MA000ABCD1 -> OK id=2d35b84a-93f6-4825-9ae8-0c926a5dbbc4
+1) INSERT 甲公司 uscc=91110101MA000ABCD1 -> OK id=31255b05-2b2a-4b4f-8764-91b41f13f777
 2) INSERT 乙公司 同 org 同 uscc（未删） ->
    REJECTED sqlstate=23505 constraint=uq_crm_company_org_uscc
 3) 软删 甲公司（UPDATE deleted_at = now()） -> 1 row
-4) 软删后重插同 uscc -> OK id=dc2ed048-e9e7-4887-b1a1-ff9862a0a7bd
+4) 软删后重插同 uscc -> OK id=0e34f320-3a65-4750-9345-be1384ad8a9c
 5) 行数 = 2（1 条已软删 + 1 条在用）
 ```
 
-### AC3 CHECK 拒绝越界与枚举外值（SQLSTATE 23514）
+### AC3 CHECK 拒绝越界与枚举外值（SQLSTATE 23514；AC4 返修未改动）
 
 ```
 health_score=101 -> REJECTED sqlstate=23514 constraint=ck_crm_company_health_score
@@ -203,41 +248,56 @@ health_score=-1 -> REJECTED sqlstate=23514 constraint=ck_crm_company_health_scor
 lifecycle_status='renewing' -> REJECTED sqlstate=23514 constraint=ck_crm_company_lifecycle_status
 lifecycle_status='PROSPECT' -> REJECTED sqlstate=23514 constraint=ck_crm_company_lifecycle_status
 lifecycle_status='unknown' -> REJECTED sqlstate=23514 constraint=ck_crm_company_lifecycle_status
-health_score=100 + lifecycle_status=at_risk -> OK id=15ad6b2b-1d82-439e-9d65-32e26cb172d0
+health_score=100 + lifecycle_status=at_risk -> OK id=e49c26f7-d5f5-4baa-b115-c715e6cb5ac6
 ```
 
-### AC4 5000 行虚构企业名 + `VACUUM (ANALYZE)` + EXPLAIN
+### AC4（订单原文）name ILIKE '%示例%' 命中 bigram GIN 索引
 
-灌 5000 行（4997 行 `城市实业N有限公司` + 3 行 `示例科技*`）后执行 `VACUUM (ANALYZE) crm_company`：
-`rows=5000`，`heap=87` 页，`gin=187` 页。
+灌 5000 行（4997 行 `城市实业N有限公司` + 3 行 `示例科技*`）后 `VACUUM (ANALYZE)`：
+`rows=5000`，`heap=87`，`trgm_gin=187`，`bigram_gin=149` 页；`enable_seqscan=on`（没有强制开关）。
+会话 search_path 为 `crm2761_evidence, public, pg_catalog`。
 
-命中（3 字模式）：
+`EXPLAIN (ANALYZE, BUFFERS) SELECT id FROM crm_company WHERE name ILIKE '%示例%'` 原文：
 
 ```
-Bitmap Heap Scan on crm_company  (cost=12.81..16.82 rows=1 width=16) (actual time=0.021..0.023 rows=2 loops=1)
-  Recheck Cond: ((name)::text ~~* '%示例科%'::text)
+Bitmap Heap Scan on crm_company  (cost=8.67..70.10 rows=1 width=16) (actual time=0.025..0.027 rows=3 loops=1)
+  Recheck Cond: (bigrams((name)::text) @> '{示例}'::text[])
+  Filter: ((name)::text OPERATOR(pg_catalog.~~*) '%示例%'::text)
   Heap Blocks: exact=1
   Buffers: shared hit=4
-  ->  Bitmap Index Scan on ix_crm_company_name_trgm  (cost=0.00..12.81 rows=1 width=0) (actual time=0.015..0.015 rows=2 loops=1)
-        Index Cond: ((name)::text ~~* '%示例科%'::text)
+  ->  Bitmap Index Scan on ix_crm_company_name_bigram  (cost=0.00..8.67 rows=25 width=0) (actual time=0.019..0.019 rows=3 loops=1)
+        Index Cond: (bigrams((name)::text) @> '{示例}'::text[])
         Buffers: shared hit=3
-Execution Time: 0.046 ms
+Planning:
+  Buffers: shared hit=61
+Planning Time: 0.828 ms
+Execution Time: 0.040 ms
+rows matched: 3
 ```
 
-对照：同样的查询、只把模式改成 2 个汉字 `%示例%`，planner 退回 Seq Scan：
+3 字对照 `name ILIKE '%示例科%'` → `ix_crm_company_name_trgm`（pg_trgm GIN）：
 
 ```
-Seq Scan on crm_company  (cost=0.00..149.50 rows=1 width=16) (actual time=2.391..2.393 rows=3 loops=1)
-  Filter: ((name)::text ~~* '%示例%'::text)
-  Rows Removed by Filter: 4997
-  Buffers: shared hit=87
-Execution Time: 2.401 ms
+Bitmap Heap Scan on crm_company  (cost=12.81..17.08 rows=1 width=16) (actual time=0.124..0.153 rows=2 loops=1)
+  Recheck Cond: ((name)::text OPERATOR(pg_catalog.~~*) '%示例科%'::text)
+  Filter: (bigrams((name)::text) @> '{例科,示例}'::text[])
+  Heap Blocks: exact=1
+  Buffers: shared hit=4
+  ->  Bitmap Index Scan on ix_crm_company_name_trgm  (cost=0.00..12.81 rows=1 width=0) (actual time=0.006..0.006 rows=2 loops=1)
+        Index Cond: ((name)::text OPERATOR(pg_catalog.~~*) '%示例科%'::text)
+        Buffers: shared hit=3
+Planning:
+  Buffers: shared hit=3
+Planning Time: 0.613 ms
+Execution Time: 0.167 ms
 ```
 
-## pg_trgm 与中文：已核实的边界（本单最重要的工程结论）
+## AC4：2 字中文关键字的索引方案（返修新增）
 
-`pg_trgm` 是把字符串切成**三字符**片段建索引。中文一个汉字就是一个字符，所以**只有两个字的中文
-子串抽不出任何可用的三元组**：
+### 为什么 pg_trgm 对 2 字中文无效
+
+`pg_trgm` 以**三字符**片段建索引。中文一字一个字符，2 字模式 `%示例%` 抽出的三元组全部贴边、
+无区分度，规划器用不上（实测原样）：
 
 ```
 show_trgm(示例) -> 3 trigrams: ['0xd2754b', '0xe27294', '0xeb8294']
@@ -245,52 +305,88 @@ show_trgm(示例科) -> 4 trigrams: ['0xe27294', '0xeb8294', '0x068554', '0x2f13
 show_trgm(示例科技) -> 5 trigrams: ['0xe27294', '0xeb8294', '0x2f1322', '0x637088', '0x661746']
 ```
 
-两条汉字的 `show_trgm` 只回 3 个条目，且都是两边补位（padding）产生的、对过滤毫无区分度的片段；
-两条以上才开始出现真正跨字的三元组（`示例科` 的 `0x068554`、`0x2f1322`）。
-在纯 `C` locale 的库上 `show_trgm('示例')` 直接返回空数组，索引完全失效。
+所以不能靠给 `name` 再加一个 `gin_trgm_ops` 索引解决（同样抽不出），也不能靠调 planner 参数。
+在不改字段与约束的前提下，0002 新增一套「相邻 2 字切片」通道：
 
-结论与对策（已写进用例 `test_two_char_substring_has_no_usable_trigram` 固化）：
+| 对象 | 定义 | 说明 |
+| --- | --- | --- |
+| `bigrams(t text) → text[]` | `IMMUTABLE STRICT`；`lower(t)` 后取所有相邻 2 字切片并去重 | 长度 < 2 返回 `{}`；`NULL` 因 STRICT 仍为 NULL |
+| `bigrams_literal(p text) → text[]` | `IMMUTABLE`；把 `%` 与 `_` 当分隔符，取字面片段里所有 2 字切片 | 模式没有 ≥2 字的字面片段时返回 `{}`，只可能多返候选行、不会漏行 |
+| `short_ilike(a text, p text) → boolean` | `a OPERATOR(pg_catalog.~~*) p AND bigrams(a) @> bigrams_literal(p)` | ILIKE 运算符实现；函数内必须用 `OPERATOR(pg_catalog.~~*)`，直接写 ILIKE 会递归到自身 |
+| 运算符 `~~* (text, text)` | 用户 schema 内 `CREATE OPERATOR`，指向 `short_ilike` | `ILIKE` 的底层运算符；只覆盖 `ILIKE`（`LIKE` 是 `~~`，见取舍） |
+| `ix_crm_company_name_bigram` | `USING gin (bigrams(name))` | 表达式 GIN 索引；表达式不能包 `COALESCE`，否则与查询侧对不上 |
 
-- 3 个汉字及以上的 `LIKE/ILIKE '%…%'` 正常走 Bitmap Index Scan（实测 0.05 ms / 5000 行）。
-- **2 个汉字的模糊查询必然 Seq Scan**：即使 `SET enable_seqscan = off` 强行走 GIN，
-  也会退化为扫整棵索引 + 全表 recheck（`Rows Removed by Index Recheck` 等于总行数），比 Seq Scan 更慢。
-  因此不能靠调 planner 参数绕过。
-- 2 个汉字但**锚定前缀**（`name LIKE '示例%'`）可命中索引，因为前缀能取到 2 个字符的 trigram：
+**为什么必须改 search_path**：PostgreSQL 默认隐式把 `pg_catalog` 排在 search_path 最前，
+那样 `ILIKE` 还是原生 `pg_catalog.~~*`。显式把业务 schema 写在最前、`pg_catalog` 放最后后，
+`name ILIKE '%示例%'` 解析到 `short_ilike`，其中的 `bigrams(name) @> bigrams_literal(p)`
+与表达式索引 `bigrams(name)` 精确匹配、走 Bitmap Index Scan，外层仍保留原生 ILIKE 做精确复核。
+`crm/search.py::configure_engine(engine, schema)` 把这个 search_path 挂到 SQLAlchemy 连接上（README「应用侧接入」）。
+
+### 语义等价（不变更查询结果）
+
+`short_ilike` 等价于原生 ILIKE 再附加一个「必然成立」的 bigram 超集条件；实测 8 组模式（含通配符、
+大小写混合、无匹配、无字面片段）的计数与 `pg_catalog.~~*` 完全一致（原文）：
 
 ```
-Bitmap Heap Scan on crm_company  (cost=21.49..25.51 rows=1 width=16) (actual time=0.014..0.016 rows=3 loops=1)
-  ->  Bitmap Index Scan on ix_crm_company_name_trgm  (cost=0.00..21.49 rows=1 width=0)
-        Index Cond: ((name)::text ~~ '示例%'::text)
+  '%示例%' : pg_catalog ILIKE=3  shim=3  OK
+  '%示例科%' : pg_catalog ILIKE=2  shim=2  OK
+  '示例%' : pg_catalog ILIKE=3  shim=3  OK
+  '%示例_技%' : pg_catalog ILIKE=2  shim=2  OK
+  '%示_%' : pg_catalog ILIKE=3  shim=3  OK
+  '%有限公司%' : pg_catalog ILIKE=5000  shim=5000  OK
+  '%不存在%' : pg_catalog ILIKE=0  shim=0  OK
+  '%Example Mixed%' : pg_catalog ILIKE=0  shim=0  OK
 ```
 
-- 生产建议：企业名搜索框若允许 2 字输入，需**应用层限制最少 2 字但要求前端做前缀匹配**，
-  或换 `pg_bigm`（二元组）扩展；`pg_trgm` 保持现状即满足 3 字以上的模糊检索需求，
-  不必为 2 字场景额外加索引。
+用例 `test_bigram_functions_semantics` 对 `test_crm_company_migration.py` 里的同组模式（14 组）做逐条等价断言。
 
-另外一条容易踩的坑：**灌数后必须 `VACUUM (ANALYZE)`，只 `ANALYZE` 不够。** GIN 的插入先落
-pending list，planner 估代价时把 pending list 当成整棵索引要扫，于是退回 Seq Scan。
-实测同一张 5000 行表：只 `ANALYZE` → Seq Scan；`VACUUM (ANALYZE)` → 上文的 Bitmap Heap Scan。
-所以 `_seed_5000()` 与 `scripts/collect_evidence.py` 都用
-`AUTOCOMMIT` 连接执行 `VACUUM (ANALYZE) crm_company`，且第二次批量插入后必须再 VACUUM 一次。
+### 取舍与已知限制（必须知道）
+
+1. **search_path 依赖**：只有会话 search_path 把业务 schema 放在 `pg_catalog` 之前，`ILIKE` 才会走 bigram 路径。
+   `alembic/env.py`、测试 fixture、`crm/search.py` 已设好；直接用 psql 或未接 `configure_engine` 的连接，
+   `name ILIKE '%示例%'` 仍会退回 Seq Scan（**结果正确**，只是不走索引）。
+2. **索引体积与写入成本**：每行 `name` 维护第二棵 GIN 索引的 2 字切片集合；5000 行实测
+   `bigram_gin=149` 页 vs `trgm_gin=187` 页（bigram 切分更少，体积反而略小）。写入时 INSERT/UPDATE `name`
+   会同时维护两棵 GIN 索引，写放大与两棵索引同量级；`bigrams` 是 SQL `IMMUTABLE` 函数，不锁表、可并行。
+3. **1 个字 / 模式中无 2 字字面片段**（如 `'%示_%'`、`'%a%'`）：`bigrams_literal` 返回 `{}`，
+   `bigrams(name) @> '{}'` 恒真，索引条件失去过滤力，规划器通常会退化为 Seq Scan（实测 `%示_%` 为 Seq Scan，
+   结果仍正确）。这是有意为之：宁可退化为全扫，也不能漏行。
+4. **只覆盖 `ILIKE`，不覆盖 `LIKE`**：`~~*` 是 ILIKE 的运算符，`LIKE`（`~~`）未动；实测
+   `name LIKE '%示例%'` 仍是 Seq Scan（原文 AC4-f）。需求原文写的是 `ILIKE`，不扩大改写的爆炸半径。
+5. **locale 依赖**：bigram 路径不依赖 locale（`lower` + `substr` 按字符切，纯 C locale 也可用）；
+   pg_trgm 的 3 字路径依赖 `LC_CTYPE`（纯 C locale 下 `show_trgm` 为空，见上）。两套索引互补，任一路径失效都不影响另一套。
+6. **为什么不用 pg_bigm**：本实例 `pg_available_extensions` 只有 `pg_trgm`（无 `pg_bigm`/`pgroonga`/`zhparser`），
+   客户私有化环境也不能假设有这些扩展；本方案只用库内 SQL 函数、运算符与标准 GIN，随迁移即可安装。
+7. **回滚**：`downgrade -1` 逆序删索引 → 运算符 → 三个函数，不删 pg_trgm、不动表与既有约束（实测）。
 
 ## 用例矩阵
 
-`python -m pytest tests -q` → **60 passed**（真实 PG16；`evidence/pytest-verbose.txt` 53.13 s，干净副本 `evidence/pytest-clean.txt` 54.33 s，扩展装在别 schema 的脏库 `evidence/pytest-dirty-db.txt` 45.45 s）。两条 AC 之外的反向断言：
+`python -m pytest tests -q` → **61 passed**（真实 PG16.16；`evidence/pytest-zh.txt` 91.80 s，
+`evidence/pytest-verbose.txt` 83.56 s，干净副本 `evidence/pytest-clean.txt` 65.28 s，
+`crm2761_test16` 库（`pg_trgm` 装在 `crm2761_dev`）`evidence/pytest-dirty-db.txt` 48.78 s；
+不设 DSN → 61 skipped `evidence/pytest-nodsn.txt`）。AC4 返修新增与改写的用例如下：
 
 | 用例 | 断言 |
 | --- | --- |
+| `test_name_short_ilike_uses_bigram_index` | **AC4 原文**：字面 SQL `name ILIKE '%示例%'` → Bitmap Index Scan on `ix_crm_company_name_bigram`，无 Seq Scan，命中 3 行；`enable_seqscan=on` |
+| `test_name_trigram_index_used` | 3 字 `name ILIKE '%示例科%'` → `ix_crm_company_name_trgm`；locale 抽不出 trigram 时 skip |
+| `test_bigram_functions_semantics` | bigrams / bigrams_literal 取值、lower 归一化、NULL 语义，以及 14 组模式与原生 ILIKE 结果一致 |
+| `test_bigram_index_definition` | 索引是 `USING gin (bigrams(name))`，且未包 `COALESCE` |
+| `test_database_locale_extracts_cjk_trigrams` | 库 locale 抽不出中文 trigram 时 skip 并说明（纯 C locale），不再红 |
+| `test_downgrade_keeps_pg_trgm` | 反向：`downgrade -1` 后 `pg_trgm` 仍在，且自定义 `~~*` 运算符已撤销 |
+| `test_upgrade_downgrade_roundtrip` | AC1：0002→0001→0002 往返成功，`downgrade -1` 后表在、bigram 对象不在，`alembic check` 无漂移 |
 | `test_uscc_reusable_after_soft_delete` | 反向：软删后同 `uscc` 可重插，且第三条仍被拒 |
-| `test_downgrade_keeps_pg_trgm` | 反向：`downgrade -1` 后 `pg_extension` 里 `pg_trgm` 仍在 |
-| `test_two_char_substring_has_no_usable_trigram` | 把 2 字中文的限制固化成断言，防止日后误判「索引没建好」 |
-| `test_database_locale_extracts_cjk_trigrams` | 部署陷阱守卫：库 locale 抽不出中文 trigram 时直接失败并提示建库参数 |
-| `test_alembic_check_detects_no_drift` | `alembic check` 无漂移（模型 ↔ 迁移一致） |
-| `test_partial_unique_index_definition` / `test_gin_trigram_index_definition` / `test_composite_indexes_definition` | 索引结构逐字核对（列序、`USING gin`、`gin_trgm_ops`、`WHERE` 子句） |
 | `test_seeded_names_are_fictional` | 证据数据全是虚构名（左四字只允许 `城市实业` / `示例`），不含真实企业 |
+
+其余 AC2/AC3 用例与 0001 结构断言未改动（详见 `tests/`）。
 
 ## 对接点（平台骨架集成）
 
-`crm/models/base.py` 是全项目唯一依赖基类的地方。骨架若已提供同名的 `CommonFieldsMixin`，
-**把本文件的 mixin 整段删掉、让 `CrmCompany` 继承骨架那个即可**：七列的名字、类型、可空性、
-`server_default` 与本文档「字段表」完全一致，因此**不需要回改迁移脚本**。若骨架的列名不同
-（例如 `tenant_id` 而非 `org_id`），则需同步改 `alembic/versions/0001_crm_company.py` 的列定义
-与三个含 `org_id` 的索引，并重跑 `alembic check` 确认无漂移。
+1. **公共字段**：`crm/models/base.py` 是全项目唯一依赖基类的地方。骨架若已提供同名的 `CommonFieldsMixin`，
+   **把本文件的 mixin 整段删掉、让 `CrmCompany` 继承骨架那个即可**：七列的名字、类型、可空性、
+   `server_default` 与本文档「字段表」完全一致，因此**不需要回改迁移脚本**。若骨架列名不同（如 `tenant_id`），
+   需同步改 `0001_crm_company.py` 的列定义与含 `org_id` 的索引，并重跑 `alembic check`。
+2. **search_path**：应用接入必须用 `crm.search.configure_engine` 或等价地设置
+   `SET search_path TO "<schema>", public, "<pg_trgm schema>", pg_catalog`，否则 AC4 的 2 字索引不会生效（结果仍正确）。
+   若骨架已有统一的连接初始化，把 `crm.search.build_search_path` 的拼法并进去即可。
+3. **迁移链**：0002 只依赖 0001 建立的表与 `pg_trgm` 扩展，对 CRM 其余 7 张表无影响；后续工单可继续在 0002 之后接 revision。
