@@ -37,11 +37,11 @@ INFO  [alembic.runtime.migration] Will assume transactional DDL.
 ==============================================================================
 AC2  partial unique (org_id, uscc) WHERE deleted_at IS NULL AND uscc IS NOT NULL
 ==============================================================================
-1) INSERT 甲公司 uscc=91110101MA000ABCD1 -> OK id=31255b05-2b2a-4b4f-8764-91b41f13f777
+1) INSERT 甲公司 uscc=91110101MA000ABCD1 -> OK id=f6c504a6-9fdc-45f0-b703-abaf48624ed2
 2) INSERT 乙公司 同 org 同 uscc（未删） ->
    REJECTED sqlstate=23505 constraint=uq_crm_company_org_uscc
 3) 软删 甲公司（UPDATE deleted_at = now()） -> 1 row
-4) 软删后重插同 uscc -> OK id=0e34f320-3a65-4750-9345-be1384ad8a9c
+4) 软删后重插同 uscc -> OK id=ba53bd52-c32f-40f4-b761-624d37771213
 5) 行数 = 2（1 条已软删 + 1 条在用）
 
 ==============================================================================
@@ -52,7 +52,7 @@ health_score=-1 -> REJECTED sqlstate=23514 constraint=ck_crm_company_health_scor
 lifecycle_status='renewing' -> REJECTED sqlstate=23514 constraint=ck_crm_company_lifecycle_status
 lifecycle_status='PROSPECT' -> REJECTED sqlstate=23514 constraint=ck_crm_company_lifecycle_status
 lifecycle_status='unknown' -> REJECTED sqlstate=23514 constraint=ck_crm_company_lifecycle_status
-health_score=100 + lifecycle_status=at_risk -> OK id=e49c26f7-d5f5-4baa-b115-c715e6cb5ac6
+health_score=100 + lifecycle_status=at_risk -> OK id=e04fdd55-6d69-420c-9130-345131d600f2
 
 ==============================================================================
 AC2/AC3  constraint definitions
@@ -107,30 +107,30 @@ Bitmap Heap Scan on crm_company  (cost=8.67..70.10 rows=1 width=16) (actual time
   Filter: ((name)::text OPERATOR(pg_catalog.~~*) '%示例%'::text)
   Heap Blocks: exact=1
   Buffers: shared hit=4
-  ->  Bitmap Index Scan on ix_crm_company_name_bigram  (cost=0.00..8.67 rows=25 width=0) (actual time=0.019..0.019 rows=3 loops=1)
+  ->  Bitmap Index Scan on ix_crm_company_name_bigram  (cost=0.00..8.67 rows=25 width=0) (actual time=0.020..0.020 rows=3 loops=1)
         Index Cond: (bigrams((name)::text) @> '{示例}'::text[])
         Buffers: shared hit=3
 Planning:
   Buffers: shared hit=61
-Planning Time: 0.828 ms
-Execution Time: 0.040 ms
+Planning Time: 0.735 ms
+Execution Time: 0.039 ms
 rows matched: 3
 
 ==============================================================================
 AC4-d  EXPLAIN (ANALYZE, BUFFERS)  name ILIKE '%示例科%'（3 字）—— pg_trgm GIN 索引
 ==============================================================================
-Bitmap Heap Scan on crm_company  (cost=12.81..17.08 rows=1 width=16) (actual time=0.124..0.153 rows=2 loops=1)
+Bitmap Heap Scan on crm_company  (cost=12.81..17.08 rows=1 width=16) (actual time=0.128..0.156 rows=2 loops=1)
   Recheck Cond: ((name)::text OPERATOR(pg_catalog.~~*) '%示例科%'::text)
   Filter: (bigrams((name)::text) @> '{例科,示例}'::text[])
   Heap Blocks: exact=1
   Buffers: shared hit=4
-  ->  Bitmap Index Scan on ix_crm_company_name_trgm  (cost=0.00..12.81 rows=1 width=0) (actual time=0.006..0.006 rows=2 loops=1)
+  ->  Bitmap Index Scan on ix_crm_company_name_trgm  (cost=0.00..12.81 rows=1 width=0) (actual time=0.008..0.008 rows=2 loops=1)
         Index Cond: ((name)::text OPERATOR(pg_catalog.~~*) '%示例科%'::text)
         Buffers: shared hit=3
 Planning:
   Buffers: shared hit=3
-Planning Time: 0.613 ms
-Execution Time: 0.167 ms
+Planning Time: 0.521 ms
+Execution Time: 0.190 ms
 
 ==============================================================================
 AC4-e  语义等价：自定义 ~~* 与 pg_catalog 原生 ILIKE 计数一致
@@ -147,14 +147,14 @@ AC4-e  语义等价：自定义 ~~* 与 pg_catalog 原生 ILIKE 计数一致
 ==============================================================================
 AC4-f  对照：name LIKE '%示例%'（LIKE，不是 ILIKE）不走 bigram 索引
 ==============================================================================
-Seq Scan on crm_company  (cost=0.00..149.50 rows=1 width=16) (actual time=0.559..0.560 rows=3 loops=1)
+Seq Scan on crm_company  (cost=0.00..149.50 rows=1 width=16) (actual time=0.515..0.516 rows=3 loops=1)
   Filter: ((name)::text ~~ '%示例%'::text)
   Rows Removed by Filter: 4997
   Buffers: shared hit=87
 Planning:
   Buffers: shared hit=5
 Planning Time: 0.073 ms
-Execution Time: 0.568 ms
+Execution Time: 0.523 ms
 
 ==============================================================================
 索引清单

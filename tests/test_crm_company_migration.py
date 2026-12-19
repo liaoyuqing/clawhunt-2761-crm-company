@@ -346,6 +346,26 @@ def test_name_trigram_index_used(conn, capsys):
     assert "Seq Scan" not in plan, f"计划退化成了 Seq Scan：\n{plan}"
 
 
+def test_composite_indexes_definition(conn):
+    """两条普通索引的列序必须与需求一致（列序错了就白建）。"""
+
+    expected = {
+        "ix_crm_company_org_site_lifecycle": "(org_id, site_id, lifecycle_status)",
+        "ix_crm_company_org_owner": "(org_id, owner_user_id)",
+    }
+    for index_name, columns in expected.items():
+        definition = conn.execute(
+            text(
+                "SELECT indexdef FROM pg_indexes "
+                "WHERE schemaname = current_schema() AND indexname = :name"
+            ),
+            {"name": index_name},
+        ).scalar_one()
+        normalised = " ".join(definition.split()).lower()
+        assert columns in normalised, f"{index_name} 列序不符：{definition}"
+        assert "using btree" in normalised
+
+
 def test_bigram_functions_semantics(conn):
     """bigram 函数语义 + short_ilike 与真实 ILIKE 等价（不改变查询结果）。"""
 

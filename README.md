@@ -43,7 +43,7 @@ pip install -r requirements.txt
 ```
 
 **locale 注意**：`pg_trgm` 对中文抽三元组依赖库的 `LC_CTYPE`。本次实测 `zh_CN.UTF-8` 与 `C.UTF-8`
-两库都能抽出中文三元组（两库各 61 passed）；但纯 `C` locale（`LC_CTYPE=C`）下 `show_trgm('示例科')`
+两库都能抽出中文三元组（两库各 62 passed）；但纯 `C` locale（`LC_CTYPE=C`）下 `show_trgm('示例科')`
 返回空数组，三元组索引「建得出却索引不到词」，3 字模糊查询会静默退回 Seq Scan。
 用例不写死 locale 名，而是在运行时探测 `show_trgm('示例科')`：为空则 3 字用例与 locale 用例 skip 并说明原因，
 2 字 bigram 路径不受 locale 影响、仍正常跑。生产建库建议显式用 `ENCODING UTF8` +
@@ -95,11 +95,11 @@ python -m pytest tests -q
 ```
 
 每个用例在独立随机 schema（`crm_t<10位>`）里跑完整 `upgrade head`，退出时 `DROP SCHEMA ... CASCADE`，
-不会污染已有表。未提供 DSN 时整组 **61 条全部 skipped、退出码 0**（不是报错）：
+不会污染已有表。未提供 DSN 时整组 **62 条全部 skipped、退出码 0**（不是报错）：
 
 ```
 $ python -m pytest tests -q          # 未设 CRM_TEST_DSN / CRM_DB_DSN
-61 skipped in 0.08s
+62 skipped in 0.10s
 [EXIT 0]
 ```
 
@@ -107,7 +107,7 @@ skip 由两个测试模块文件头的 `pytestmark` 保证——**conftest.py �
 只写在 conftest 里会让 fixture 直接抛 ERROR。`pg_trgm` 若被装在别的 schema，
 `alembic/env.py`、`tests/conftest.py` 与 `crm/search.py` 都会先探测扩展的真实 schema 再拼 `search_path`，
 否则建 GIN 索引时报 `operator class "gin_trgm_ops" does not exist`（实测在 `pg_trgm` 装在
-`crm2761_dev` 的 `crm2761_test16` 库上仍 61 passed）。
+`crm2761_dev` 的 `crm2761_test16` 库上仍 62 passed）。
 
 ## 字段表 `crm_company`
 
@@ -232,11 +232,11 @@ bigram 索引/运算符/函数被撤销（跨两个 revision，所以 `downgrade
 ### AC2 部分唯一索引：撞 23505，软删后可重插（AC4 返修未改动）
 
 ```
-1) INSERT 甲公司 uscc=91110101MA000ABCD1 -> OK id=31255b05-2b2a-4b4f-8764-91b41f13f777
+1) INSERT 甲公司 uscc=91110101MA000ABCD1 -> OK id=f6c504a6-9fdc-45f0-b703-abaf48624ed2
 2) INSERT 乙公司 同 org 同 uscc（未删） ->
    REJECTED sqlstate=23505 constraint=uq_crm_company_org_uscc
 3) 软删 甲公司（UPDATE deleted_at = now()） -> 1 row
-4) 软删后重插同 uscc -> OK id=0e34f320-3a65-4750-9345-be1384ad8a9c
+4) 软删后重插同 uscc -> OK id=ba53bd52-c32f-40f4-b761-624d37771213
 5) 行数 = 2（1 条已软删 + 1 条在用）
 ```
 
@@ -248,7 +248,7 @@ health_score=-1 -> REJECTED sqlstate=23514 constraint=ck_crm_company_health_scor
 lifecycle_status='renewing' -> REJECTED sqlstate=23514 constraint=ck_crm_company_lifecycle_status
 lifecycle_status='PROSPECT' -> REJECTED sqlstate=23514 constraint=ck_crm_company_lifecycle_status
 lifecycle_status='unknown' -> REJECTED sqlstate=23514 constraint=ck_crm_company_lifecycle_status
-health_score=100 + lifecycle_status=at_risk -> OK id=e49c26f7-d5f5-4baa-b115-c715e6cb5ac6
+health_score=100 + lifecycle_status=at_risk -> OK id=e04fdd55-6d69-420c-9130-345131d600f2
 ```
 
 ### AC4（订单原文）name ILIKE '%示例%' 命中 bigram GIN 索引
@@ -265,31 +265,31 @@ Bitmap Heap Scan on crm_company  (cost=8.67..70.10 rows=1 width=16) (actual time
   Filter: ((name)::text OPERATOR(pg_catalog.~~*) '%示例%'::text)
   Heap Blocks: exact=1
   Buffers: shared hit=4
-  ->  Bitmap Index Scan on ix_crm_company_name_bigram  (cost=0.00..8.67 rows=25 width=0) (actual time=0.019..0.019 rows=3 loops=1)
+  ->  Bitmap Index Scan on ix_crm_company_name_bigram  (cost=0.00..8.67 rows=25 width=0) (actual time=0.020..0.020 rows=3 loops=1)
         Index Cond: (bigrams((name)::text) @> '{示例}'::text[])
         Buffers: shared hit=3
 Planning:
   Buffers: shared hit=61
-Planning Time: 0.828 ms
-Execution Time: 0.040 ms
+Planning Time: 0.735 ms
+Execution Time: 0.039 ms
 rows matched: 3
 ```
 
 3 字对照 `name ILIKE '%示例科%'` → `ix_crm_company_name_trgm`（pg_trgm GIN）：
 
 ```
-Bitmap Heap Scan on crm_company  (cost=12.81..17.08 rows=1 width=16) (actual time=0.124..0.153 rows=2 loops=1)
+Bitmap Heap Scan on crm_company  (cost=12.81..17.08 rows=1 width=16) (actual time=0.128..0.156 rows=2 loops=1)
   Recheck Cond: ((name)::text OPERATOR(pg_catalog.~~*) '%示例科%'::text)
   Filter: (bigrams((name)::text) @> '{例科,示例}'::text[])
   Heap Blocks: exact=1
   Buffers: shared hit=4
-  ->  Bitmap Index Scan on ix_crm_company_name_trgm  (cost=0.00..12.81 rows=1 width=0) (actual time=0.006..0.006 rows=2 loops=1)
+  ->  Bitmap Index Scan on ix_crm_company_name_trgm  (cost=0.00..12.81 rows=1 width=0) (actual time=0.008..0.008 rows=2 loops=1)
         Index Cond: ((name)::text OPERATOR(pg_catalog.~~*) '%示例科%'::text)
         Buffers: shared hit=3
 Planning:
   Buffers: shared hit=3
-Planning Time: 0.613 ms
-Execution Time: 0.167 ms
+Planning Time: 0.521 ms
+Execution Time: 0.190 ms
 ```
 
 ## AC4：2 字中文关键字的索引方案（返修新增）
@@ -361,10 +361,10 @@ show_trgm(示例科技) -> 5 trigrams: ['0xe27294', '0xeb8294', '0x2f1322', '0x6
 
 ## 用例矩阵
 
-`python -m pytest tests -q` → **61 passed**（真实 PG16.16；`evidence/pytest-zh.txt` 91.80 s，
-`evidence/pytest-verbose.txt` 83.56 s，干净副本 `evidence/pytest-clean.txt` 65.28 s，
-`crm2761_test16` 库（`pg_trgm` 装在 `crm2761_dev`）`evidence/pytest-dirty-db.txt` 48.78 s；
-不设 DSN → 61 skipped `evidence/pytest-nodsn.txt`）。AC4 返修新增与改写的用例如下：
+`python -m pytest tests -q` → **62 passed**（真实 PG16.16；`evidence/pytest-zh.txt` 51.55 s，
+`evidence/pytest-verbose.txt` 52.32 s，干净副本 `evidence/pytest-clean.txt` 52.20 s，
+`crm2761_test16` 库（`pg_trgm` 装在 `crm2761_dev`）`evidence/pytest-dirty-db.txt` 51.07 s；
+不设 DSN → 62 skipped `evidence/pytest-nodsn.txt`）。AC4 返修新增与改写的用例如下：
 
 | 用例 | 断言 |
 | --- | --- |
